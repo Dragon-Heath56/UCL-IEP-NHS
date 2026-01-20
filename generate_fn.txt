@@ -1,0 +1,88 @@
+def generate_fn(messages):
+    prompt = ""
+    for m in messages:
+        prompt += f"{m['from'].upper()}: {m['value']}\n"
+
+    # Optional: enforce output format ONLY
+    prompt += (
+        "\nASSISTANT:\n"
+        "If a final decision can be reached, output exactly:\n"
+        "FINAL_NODE: <node_id>\n"
+        "Otherwise, ask a clarifying question.\n"
+    )
+
+    inputs = tokenizer(prompt, return_tensors="pt")
+    inputs = {k: v.to("hpu") for k, v in inputs.items()}
+
+    with torch.inference_mode():
+        output = model.generate(
+            **inputs,
+            max_new_tokens=128,
+            do_sample=False,
+            eos_token_id=tokenizer.eos_token_id,
+        )
+
+    return tokenizer.decode(output[0], skip_special_tokens=True)
+
+
+sharegpt_files = [
+    "Flowcharts_JSON/NG222_cases_sharegpt.json",
+    "Flowcharts_JSON/ng81_chronic_glaucoma_cases_sharegpt.json",
+    "Flowcharts_JSON/ng81_ocular_hypertension_cases_sharegpt.json",
+    "Flowcharts_JSON/ng84_cases_sharegpt.json",
+    "Flowcharts_JSON/ng91_cases_sharegpt.json",
+    "Flowcharts_JSON/ng112_cases_sharegpt.json",
+    "Flowcharts_JSON/ng133_cases_sharegpt.json",
+    "Flowcharts_JSON/ng136_cases_sharegpt.json",
+    "Flowcharts_JSON/ng184_cases_sharegpt.json",
+    "Flowcharts_JSON/ng232_cases_sharegpt.json"
+    # add more here
+]
+
+from evaluate_guideline_model import run_evaluation
+from datetime import datetime
+import os
+
+OUTPUT_DIR = "evaluation_outputs"
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+for path in sharegpt_files:
+    print(f"\n=== Evaluating {path} ===")
+
+    try:
+        results, summary = run_evaluation(
+            cases_path=path,
+            generate_fn=generate_fn,
+        )
+
+        base = os.path.basename(path).replace(".json", "")
+        out_path = f"{OUTPUT_DIR}/{base}_eval_{timestamp}.txt"
+
+        with open(out_path, "w") as f:
+            f.write(f"Evaluation file: {path}\n")
+            f.write(f"Timestamp: {timestamp}\n")
+            f.write("=" * 80 + "\n\n")
+
+            f.write("SUMMARY METRICS\n")
+            for k, v in summary.items():
+                f.write(f"{k}: {v}\n")
+
+            f.write("\n" + "=" * 80 + "\n\n")
+
+            for r in results:
+                f.write(f"CASE ID: {r['case_id']}\n")
+                f.write(f"Expected final: {r['expected_final']}\n")
+                f.write(f"Predicted final: {r['predicted_final']}\n")
+                f.write(f"Endpoint correct: {r['endpoint_correct']}\n")
+                f.write(f"Clarification correct: {r['clarification_correct']}\n")
+                f.write(f"Predicted path: {r['predicted_path']}\n")
+                f.write("-" * 80 + "\n")
+
+        print(f"✅ Saved: {out_path}")
+
+    except Exception as e:
+        print(f"❌ Failed on {path}")
+        print(e)
+
